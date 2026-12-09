@@ -203,7 +203,12 @@ export class GenerationSession {
     const models: SchemaExport[] = context.declarations
       .filter((item) => item.emitSchema)
       .map((item) => {
-        const component = componentName(context.identities.name(item.node) ?? item.name);
+        // Unnamed declarations take their source namespace, as their schemas do.
+        const namespace = context.identities.namespace?.(item.node);
+        const component = componentName(
+          context.identities.name(item.node) ??
+            (namespace === undefined ? item.name : `${namespace}.${item.name}`),
+        );
         const parts = component.split('.');
         parts.pop();
         return { component, module: parts.length ? parts.join('/') : 'models', name: item.name };

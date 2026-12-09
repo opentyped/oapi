@@ -167,8 +167,24 @@ export class SchemaGenerator {
         root.node.name
           ? this.checker.getSymbolAtLocation(root.node.name)
           : undefined;
+      // An alias of a generated ambient declaration (`type Todo = model.Todo`, with Todo in a
+      // .d.ts) names that type, unless the declaration is itself a requested root.
+      const ambient =
+        !!symbol?.declarations?.length &&
+        symbol.declarations.every((node) => node.getSourceFile().isDeclarationFile);
+      const claimed =
+        !ambient ||
+        roots.some(
+          (other) =>
+            other !== root &&
+            !other.alias &&
+            !!symbol?.declarations?.some((node) => identities.sameDeclaration(other.node, node)),
+        );
       const ownsType =
-        declarationSymbol === symbol || symbol?.name === '__type' || !declarationSymbol;
+        declarationSymbol === symbol ||
+        symbol?.name === '__type' ||
+        !declarationSymbol ||
+        (!!symbol && !claimed);
       const mappedRoot =
         builtin &&
         !!(root.type.flags & ts.TypeFlags.Object) &&
