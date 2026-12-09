@@ -12,12 +12,32 @@ import type {
 /** Only the string-URL Fetch call is required; native and injected implementations both fit. */
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-export interface ClientOptions extends Omit<RequestInit, 'method' | 'body'> {
+/** The outgoing call a middleware sees: the final URL and Fetch init. */
+export interface FetchRequest {
+  url: string;
+  init: RequestInit;
+}
+
+/** Sends the request on to the next middleware, or to Fetch after the last one. */
+export type Next = (request: FetchRequest) => Promise<Response>;
+
+/**
+ * Wraps every call; the first middleware is outermost. Calling next zero times answers without
+ * Fetch (cache, mock), more than once retries. Throwing rejects the call.
+ */
+export type Middleware = (request: FetchRequest, next: Next) => Promise<Response>;
+
+export interface RequestOptions extends Omit<RequestInit, 'method' | 'body'> {
   baseUrl?: string;
   fetch?: Fetch;
+  /** Fixed when the client is created, so every call runs the same chain. */
+  middlewares?: Middleware[];
   querySerializer?: QuerySerializer | QuerySerializerOptions;
   pathSerializer?: PathSerializer;
 }
+
+// Per-call options override client defaults, except the middleware chain.
+type CallOptions = Omit<RequestOptions, 'headers' | 'middlewares'> & { middlewares?: never };
 
 type ParameterOption<Name extends string, Values> = [Values] extends [never]
   ? { [Key in Name]?: never }
@@ -49,7 +69,7 @@ type MethodPayload<Operation, Method extends string> =
       : NoPayload
     : PayloadOptions<Operation>;
 
-type OperationOptions<Operation, Method extends string> = Omit<ClientOptions, 'headers'> &
+type OperationOptions<Operation, Method extends string> = CallOptions &
   ParameterOption<'params', ParameterOf<Operation, 'path'>> &
   ParameterOption<'query', ParameterOf<Operation, 'query'>> &
   ParameterOption<'cookies', ParameterOf<Operation, 'cookie'>> &
@@ -66,7 +86,7 @@ export type FetchOptions<Operation, Method extends string = string> = [Operation
     ? Options
     : never;
 
-export interface RuntimeOptions extends Omit<ClientOptions, 'headers'> {
+export interface RuntimeOptions extends CallOptions {
   method?: string;
   headers?: NativeHeaders | Record<string, unknown>;
   params?: Record<string, unknown>;
@@ -79,8 +99,10 @@ export interface RuntimeOptions extends Omit<ClientOptions, 'headers'> {
 export async function request(
   path: string,
   options: RuntimeOptions,
-  defaults: ClientOptions,
+  defaults: RequestOptions,
 ): Promise<Response> {
+  // Only the client's chain runs; calls cannot add to it.
+  const { middlewares = [], ...clientOptions } = defaults;
   const {
     baseUrl = '',
     fetch: fetcher = globalThis.fetch,
@@ -93,7 +115,7 @@ export async function request(
     body,
     method = 'GET',
     ...nativeOptions
-  } = { ...defaults, ...options };
+  } = { ...clientOptions, ...options };
 
   if (typeof fetcher !== 'function')
     throw new TypeError('Fetch is unavailable; provide createClient({ fetch }).');
@@ -118,5 +140,9 @@ export async function request(
     init.duplex = 'half';
   if (/^(get|put|post|delete|options|head|patch|trace|query)$/i.test(method))
     init.method = method.toUpperCase();
-  return fetcher(url, init);
+  const send = middlewares.reduceRight<Next>(
+    (next, middleware) => (request) => middleware(request, next),
+    (request) => fetcher(request.url, request.init),
+  );
+  return send({ url, init });
 }

@@ -75,3 +75,51 @@ void client('/users', { body: { name: 'Ada' } });
 declare const method: 'GET' | 'QUERY';
 // @ts-expect-error A method union may execute GET and cannot safely carry a payload.
 void client('/users', { method, body: { name: 'Ada' } });
+class Failure {
+  readonly message: string;
+  constructor(message: string) {
+    this.message = message;
+  }
+}
+const results = createClient<schema, Failure>({
+  baseUrl: 'https://example.com',
+  error: () => new Failure('failed'),
+});
+declare const path: string;
+export async function resultUsage(input: CreateUserInput): Promise<void> {
+  const [resp, err] = await results('/users', { method: 'POST', ...input });
+  if (err) {
+    const message: string = err.message;
+    // @ts-expect-error The response is null when there is an error.
+    const status: number = resp.status;
+    void [message, status];
+    return;
+  }
+  const ok: true = resp.ok;
+  if (resp.status === 201) {
+    const user: User = await resp.json();
+    void user;
+  }
+  // @ts-expect-error Undocumented success statuses keep unknown bodies.
+  const user: User = await resp.json();
+  void [ok, user];
+  const [users] = await results('/users', { query: { limit: 10 } });
+  if (users?.status === 200) {
+    const list: User[] = await users.json();
+    void list;
+  }
+  const [raw] = await results(path);
+  const native: Response | null = raw;
+  void native;
+  // @ts-expect-error Bodies still follow the operation's request types.
+  await results('/users', { method: 'POST', ...input, body: { name: 1 } });
+  // @ts-expect-error Middleware is fixed when the client is created.
+  await results('/users', { middlewares: [] });
+}
+const wrapped = createClient<schema>({
+  middlewares: [async (request, next) => next(request)],
+});
+// @ts-expect-error Without an Error type the client cannot take an error builder.
+createClient<schema>({ error: () => new Failure('failed') });
+// @ts-expect-error Middleware is fixed when the client is created.
+void wrapped('/users', { middlewares: [] });
